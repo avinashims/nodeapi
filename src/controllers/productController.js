@@ -118,13 +118,13 @@ async function getProducts(req, res) {
     const cached = await cacheGet(cacheKey);
 
     if (cached) {
-      console.log("[CACHE HIT] products11 from Redis:", cached.data?.products);
-      res.set("X-Cache", "HIT11");
+      console.log("[CACHE HIT] products from Redis:", cached.data?.products);
+      res.set("X-Cache", "HIT");
       return res.status(200).json(cached);
     }
 
     logCache("MISS", cacheKey);
-    console.log("[CACHE MISS] loading products111 from MySQL...");
+    console.log("[CACHE MISS] loading products from MySQL...");
     const skip = (page - 1) * limit;
 
     const where = {};
@@ -135,8 +135,8 @@ async function getProducts(req, res) {
       where.categoryId = categoryId;
     }
 
-    const [products111, total] = await Promise.all([
-      prisma.product111.findMany({
+    const [products, total] = await Promise.all([
+      prisma.product.findMany({
         where,
         orderBy: { createdAt: "desc" },
         skip,
