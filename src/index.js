@@ -7,6 +7,8 @@ const cors = require("cors");
 const cookieParser = require("cookie-parser");
 const { connectRedis, isRedisReady } = require("./lib/redis");
 const { notFoundHandler, errorHandler } = require("./middleware/errorHandler");
+const requestLogger = require("./middleware/requestLogger");
+const logger = require("./lib/logger");
 
 const authRoutes = require("./routes/authRoutes");
 const dashboardRoutes = require("./routes/dashboardRoutes");
@@ -32,6 +34,7 @@ app.use(
 );
 app.use(cookieParser());
 app.use(express.json());
+app.use(requestLogger);
 app.use("/uploads", express.static(path.join(__dirname, "../uploads")));
 
 const eventLoop = monitorEventLoopDelay({ resolution: 20 });
@@ -117,11 +120,11 @@ async function startServer() {
   await connectRedis();
 
   if (!isRedisReady()) {
-    console.warn("REDIS_URL not set — product cache disabled; auth uses MySQL for refresh tokens");
+    logger.warn("Redis disabled — set REDIS_URL to enable product cache");
   }
 
   app.listen(PORT, () => {
-    console.log(`Server running on http://localhost:${PORT}`);
+    logger.info("server_started", { port: PORT, nodeEnv: process.env.NODE_ENV || "development" });
   });
 }
 

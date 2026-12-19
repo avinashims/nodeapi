@@ -10,8 +10,11 @@ function parseProductId(id) {
   return productId;
 }
 
+const { parseColorsInput, replaceProductColors } = require("../lib/productColors");
+
 const productInclude = {
   category: { select: { id: true, name: true } },
+  colors: { orderBy: { sortOrder: "asc" } },
 };
 
 async function resolveCategoryId(categoryIdRaw, isUpdate = false) {
@@ -212,11 +215,24 @@ async function addProduct(req, res) {
       return res.status(400).json({ success: false, message: validation.error });
     }
 
+    const colorsResult = parseColorsInput(req.body.colors);
+    if (colorsResult.error) {
+      return res.status(400).json({ success: false, message: colorsResult.error });
+    }
+
     applyUploadedImage(validation.data, req.file);
 
-    const product = await prisma.product.create({
-      data: validation.data,
-      include: productInclude,
+    const product = await prisma.$transaction(async (tx) => {
+      const created = await tx.product.create({
+        data: validation.data,
+      });
+      if (colorsResult.value !== undefined) {
+        await replaceProductColors(tx, created.id, colorsResult.value);
+      }
+      return tx.product.findUnique({
+        where: { id: created.id },
+        include: productInclude,
+      });
     });
     try {
       await invalidateProductCache(product.id);
@@ -263,10 +279,23 @@ async function editProduct(req, res) {
       deleteLocalUpload(existingProduct.imageUrl);
     }
 
-    const product = await prisma.product.update({
-      where: { id: productId },
-      data: validation.data,
-      include: productInclude,
+    const colorsResult = parseColorsInput(req.body.colors);
+    if (colorsResult.error) {
+      return res.status(400).json({ success: false, message: colorsResult.error });
+    }
+
+    const product = await prisma.$transaction(async (tx) => {
+      await tx.product.update({
+        where: { id: productId },
+        data: validation.data,
+      });
+      if (colorsResult.value !== undefined) {
+        await replaceProductColors(tx, productId, colorsResult.value);
+      }
+      return tx.product.findUnique({
+        where: { id: productId },
+        include: productInclude,
+      });
     });
 
     try {

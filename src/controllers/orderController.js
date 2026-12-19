@@ -93,7 +93,18 @@ async function getAllOrders(req, res) {
         orderBy: { createdAt: "desc" },
         skip,
         take: limit,
-        include: orderInclude,
+        include:{
+			orderItems:{
+				
+				include:{
+					
+					product:true,
+				},
+				
+			},
+			user: { select: { id: true, name: true, email: true } },
+			
+		}
       }),
       prisma.order.count({ where }),
     ]);

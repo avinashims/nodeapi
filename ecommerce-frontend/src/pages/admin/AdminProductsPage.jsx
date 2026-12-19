@@ -11,6 +11,8 @@ const emptyForm = {
   categoryId: "",
 };
 
+const emptyColorRow = () => ({ name: "", hexCode: "#111111", stock: "0" });
+
 export default function AdminProductsPage() {
   const [products, setProducts] = useState([]);
   const [categories, setCategories] = useState([]);
@@ -24,6 +26,7 @@ export default function AdminProductsPage() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const [colorRows, setColorRows] = useState([]);
 
   async function loadProducts() {
     const res = await productApi.list({ limit: 50 });
@@ -47,27 +50,54 @@ export default function AdminProductsPage() {
     return () => URL.revokeObjectURL(url);
   }, [imageFile, existingImageUrl]);
 
-  function startEdit(product) {
+  async function startEdit(product) {
     setEditingId(product.id);
+    let full = product;
+    try {
+      const res = await productApi.get(product.id);
+      full = res.data;
+    } catch {
+      /* use list item */
+    }
     setForm({
-      name: product.name,
-      description: product.description || "",
-      price: String(product.price),
-      stock: String(product.stock),
-      categoryId: product.categoryId ? String(product.categoryId) : "",
+      name: full.name,
+      description: full.description || "",
+      price: String(full.price),
+      stock: String(full.stock),
+      categoryId: full.categoryId ? String(full.categoryId) : "",
     });
+    setColorRows(
+      (full.colors || []).map((c) => ({
+        name: c.name,
+        hexCode: c.hexCode || "#111111",
+        stock: String(c.stock),
+      }))
+    );
     setImageFile(null);
-    setExistingImageUrl(product.imageUrl || null);
-    setImagePreview(product.imageUrl ? resolveProductImageUrl(product.imageUrl) : null);
+    setExistingImageUrl(full.imageUrl || null);
+    setImagePreview(full.imageUrl ? resolveProductImageUrl(full.imageUrl) : null);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function resetForm() {
     setEditingId(null);
     setForm(emptyForm);
+    setColorRows([]);
     setImageFile(null);
     setExistingImageUrl(null);
     setImagePreview(null);
+  }
+
+  function updateColorRow(index, field, value) {
+    setColorRows((rows) => rows.map((row, i) => (i === index ? { ...row, [field]: value } : row)));
+  }
+
+  function addColorRow() {
+    setColorRows((rows) => [...rows, emptyColorRow()]);
+  }
+
+  function removeColorRow(index) {
+    setColorRows((rows) => rows.filter((_, i) => i !== index));
   }
 
   function handleImageChange(e) {
@@ -86,6 +116,18 @@ export default function AdminProductsPage() {
     if (imageFile) {
       fd.append("image", imageFile);
     }
+    fd.append(
+      "colors",
+      JSON.stringify(
+        colorRows
+          .filter((row) => row.name.trim())
+          .map((row) => ({
+            name: row.name.trim(),
+            hexCode: row.hexCode?.trim() || null,
+            stock: parseInt(row.stock, 10) || 0,
+          }))
+      )
+    );
     return fd;
   }
 
@@ -203,9 +245,50 @@ export default function AdminProductsPage() {
                 min="0"
                 value={form.stock}
                 onChange={(e) => setForm({ ...form, stock: e.target.value })}
-                required
+                required={colorRows.length === 0}
+                disabled={colorRows.length > 0}
               />
+              {colorRows.length > 0 && (
+                <span className="muted file-hint">Total stock is summed from color rows below.</span>
+              )}
             </label>
+          </div>
+          <div className="color-variations-editor">
+            <div className="color-variations-editor__header">
+              <strong>Color variations</strong>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={addColorRow}>
+                + Add color
+              </button>
+            </div>
+            {colorRows.length === 0 ? (
+              <p className="muted file-hint">Optional. Add colors like the ukashamart product page (name, swatch, stock).</p>
+            ) : (
+              colorRows.map((row, index) => (
+                <div key={index} className="color-variation-row">
+                  <input
+                    placeholder="Color name (e.g. White / Black patch)"
+                    value={row.name}
+                    onChange={(e) => updateColorRow(index, "name", e.target.value)}
+                  />
+                  <input
+                    type="color"
+                    value={row.hexCode?.startsWith("#") ? row.hexCode : `#${row.hexCode || "111111"}`}
+                    onChange={(e) => updateColorRow(index, "hexCode", e.target.value)}
+                    title="Swatch color"
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    placeholder="Stock"
+                    value={row.stock}
+                    onChange={(e) => updateColorRow(index, "stock", e.target.value)}
+                  />
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => removeColorRow(index)}>
+                    Remove
+                  </button>
+                </div>
+              ))
+            )}
           </div>
           <label>
             Category

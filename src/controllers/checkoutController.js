@@ -3,13 +3,17 @@ const razorpay = require("../lib/razorpay");
 const { verifyRazorpaySignature, toNumber } = require("../lib/utils");
 const { invalidateOrderRelatedCache, invalidateProductCache } = require("../lib/cache");
 const { decrementStockForItems } = require("../lib/orderStock");
+const { resolveLineStock, productUsesColorStock } = require("../lib/productColors");
 
 async function getUserCart(userId) {
   return prisma.cart.findUnique({
     where: { userId },
     include: {
       items: {
-        include: { product: true },
+        include: {
+          product: { include: { colors: { orderBy: { sortOrder: "asc" } } } },
+          color: true,
+        },
       },
     },
   });
@@ -78,10 +82,19 @@ async function checkout(req, res) {
     }
 
     for (const item of cart.items) {
-      if (item.product.stock < item.quantity) {
+      if (productUsesColorStock(item.product) && !item.colorId) {
         return res.status(400).json({
           success: false,
-          message: `Insufficient stock for ${item.product.name}`,
+          message: `Select a color for ${item.product.name}`,
+        });
+      }
+      const lineStock = resolveLineStock(item.product, item.color);
+      if (lineStock < item.quantity) {
+        return res.status(400).json({
+          success: false,
+          message: `Insufficient stock for ${item.product.name}${
+            item.color ? ` (${item.color.name})` : ""
+          }`,
         });
       }
     }
@@ -93,6 +106,8 @@ async function checkout(req, res) {
 
     const orderItemsCreate = cart.items.map((item) => ({
       productId: item.productId,
+      colorId: item.colorId,
+      colorName: item.color?.name || null,
       quantity: item.quantity,
       price: item.product.price,
     }));
@@ -109,7 +124,12 @@ async function checkout(req, res) {
           orderItems: { create: orderItemsCreate },
         },
         include: {
-          orderItems: { include: { product: true } },
+          orderItems: {
+            include: {
+              product: { include: { colors: { orderBy: { sortOrder: "asc" } } } },
+              color: true,
+            },
+          },
         },
       });
 
@@ -245,7 +265,12 @@ async function verifyPayment(req, res) {
     const order = await prisma.order.findFirst({
       where: { id: parsedOrderId, userId: req.user.id },
       include: {
-        orderItems: { include: { product: true } },
+        orderItems: {
+          include: {
+            product: { include: { colors: { orderBy: { sortOrder: "asc" } } } },
+            color: true,
+          },
+        },
       },
     });
 

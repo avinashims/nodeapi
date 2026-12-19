@@ -53,18 +53,37 @@ model Category {
 }
 
 model Product {
-  id          Int         @id @default(autoincrement())
+  id          Int            @id @default(autoincrement())
   name        String
-  description String?   @db.Text
-  price       Decimal     @db.Decimal(10, 2)
-  stock       Int         @default(0)
+  description String?        @db.Text
+  price       Decimal        @db.Decimal(10, 2)
+  stock       Int            @default(0)
   imageUrl    String?
   categoryId  Int?
-  createdAt   DateTime    @default(now())
-  updatedAt   DateTime    @updatedAt
-  category    Category?   @relation(fields: [categoryId], references: [id])
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  category    Category?      @relation(fields: [categoryId], references: [id])
+  colors      ProductColor[]
   orderItems  OrderItem[]
   cartItems   CartItem[]
+}
+
+model ProductColor {
+  id         Int         @id @default(autoincrement())
+  productId  Int
+  name       String
+  hexCode    String?     @db.VarChar(7)
+  imageUrl   String?
+  stock      Int         @default(0)
+  sortOrder  Int         @default(0)
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+  product    Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
+  cartItems  CartItem[]
+  orderItems OrderItem[]
+
+  @@unique([productId, name])
+  @@index([productId])
 }
 
 model Cart {
@@ -77,14 +96,17 @@ model Cart {
 }
 
 model CartItem {
-  id        Int     @id @default(autoincrement())
+  id        Int           @id @default(autoincrement())
   cartId    Int
   productId Int
+  colorId   Int?
   quantity  Int
-  cart      Cart    @relation(fields: [cartId], references: [id], onDelete: Cascade)
-  product   Product @relation(fields: [productId], references: [id])
+  cart      Cart          @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  product   Product       @relation(fields: [productId], references: [id])
+  color     ProductColor? @relation(fields: [colorId], references: [id], onDelete: SetNull)
 
-  @@unique([cartId, productId])
+  @@unique([cartId, productId, colorId])
+  @@index([productId])
 }
 
 model Order {
@@ -105,16 +127,22 @@ model Order {
   updatedAt         DateTime      @updatedAt
   user              User          @relation(fields: [userId], references: [id])
   orderItems        OrderItem[]
+
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
 }
 
 model OrderItem {
-  id        Int     @id @default(autoincrement())
+  id        Int           @id @default(autoincrement())
   orderId   Int
   productId Int
+  colorId   Int?
+  colorName String?
   quantity  Int
-  price     Decimal @db.Decimal(10, 2)
-  order     Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  product   Product @relation(fields: [productId], references: [id])
+  price     Decimal       @db.Decimal(10, 2)
+  order     Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product   Product       @relation(fields: [productId], references: [id])
+  color     ProductColor? @relation(fields: [colorId], references: [id], onDelete: SetNull)
 }
 
 enum Role {

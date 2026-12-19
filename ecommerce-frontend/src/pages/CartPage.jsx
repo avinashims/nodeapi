@@ -29,6 +29,7 @@ export default function CartPage() {
             <div key={item.id} className="cart-item">
               <div>
                 <strong>{item.product.name}</strong>
+                {item.color?.name && <p className="muted">Color: {item.color.name}</p>}
                 <p className="muted">{formatPrice(item.product.price)} each</p>
               </div>
               <div className="cart-item__controls">
@@ -37,10 +38,10 @@ export default function CartPage() {
                   min={1}
                   max={item.product.stock}
                   value={item.quantity}
-                  onChange={(e) => updateQuantity(item.productId, parseInt(e.target.value, 10) || 1)}
+                  onChange={(e) => updateQuantity(item.id, parseInt(e.target.value, 10) || 1)}
                 />
                 <span>{formatPrice(item.subtotal)}</span>
-                <button type="button" className="btn btn-ghost" onClick={() => removeItem(item.productId)}>
+                <button type="button" className="btn btn-ghost" onClick={() => removeItem(item.id)}>
                   Remove
                 </button>
               </div>

@@ -1,4 +1,5 @@
 const { createClient } = require("redis");
+const logger = require("./logger");
 
 let client = null;
 let ready = false;
@@ -14,7 +15,7 @@ function isRedisReady() {
 async function connectRedis() {
   const url = process.env.REDIS_URL;
   if (!url) {
-    console.warn("REDIS_URL not set — API will run without Redis cache");
+    logger.warn("REDIS_URL not set — API will run without Redis cache");
     return false;
   }
 
@@ -22,7 +23,7 @@ async function connectRedis() {
 
   client.on("error", (err) => {
     ready = false;
-    console.error("Redis error:", err.message);
+    logger.error("redis_client_error", { message: err.message });
   });
 
   client.on("ready", () => {
@@ -32,11 +33,11 @@ async function connectRedis() {
   try {
     await client.connect();
     ready = true;
-    console.log("Redis connected");
+    logger.info("redis_client_connected");
     return true;
   } catch (err) {
     ready = false;
-    console.error("Redis connection failed:", err.message);
+    logger.error("redis_connection_failed", { message: err.message });
     return false;
   }
 }

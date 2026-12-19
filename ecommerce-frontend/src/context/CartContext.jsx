@@ -29,20 +29,22 @@ export function CartProvider({ children }) {
     refreshCart();
   }, [refreshCart]);
 
-  async function addToCart(productId, quantity = 1) {
-    const res = await cartApi.add({ productId, quantity });
+  async function addToCart(productId, quantity = 1, colorId) {
+    const body = { productId, quantity };
+    if (colorId != null) body.colorId = colorId;
+    const res = await cartApi.add(body);
     setCart(res.data);
     return res;
   }
 
-  async function updateQuantity(productId, quantity) {
-    const res = await cartApi.update(productId, { quantity });
+  async function updateQuantity(cartItemId, quantity) {
+    const res = await cartApi.updateItem(cartItemId, { quantity });
     setCart(res.data);
     return res;
   }
 
-  async function removeItem(productId) {
-    const res = await cartApi.remove(productId);
+  async function removeItem(cartItemId) {
+    const res = await cartApi.removeItem(cartItemId);
     setCart(res.data);
     return res;
   }

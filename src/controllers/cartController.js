@@ -1,12 +1,18 @@
 const prisma = require("../lib/prisma");
 const { toNumber } = require("../lib/utils");
+const { productUsesColorStock, resolveLineStock } = require("../lib/productColors");
+
+const cartItemInclude = {
+  product: true,
+  color: true,
+};
 
 async function getOrCreateCart(userId) {
   let cart = await prisma.cart.findUnique({
     where: { userId },
     include: {
       items: {
-        include: { product: true },
+        include: cartItemInclude,
         orderBy: { id: "asc" },
       },
     },
@@ -17,7 +23,7 @@ async function getOrCreateCart(userId) {
       data: { userId },
       include: {
         items: {
-          include: { product: true },
+          include: cartItemInclude,
           orderBy: { id: "asc" },
         },
       },
@@ -28,19 +34,27 @@ async function getOrCreateCart(userId) {
 }
 
 function formatCart(cart) {
-  const items = cart.items.map((item) => ({
-    id: item.id,
-    productId: item.productId,
-    quantity: item.quantity,
-    product: {
-      id: item.product.id,
-      name: item.product.name,
-      price: item.product.price,
-      stock: item.product.stock,
-      imageUrl: item.product.imageUrl,
-    },
-    subtotal: toNumber(item.product.price) * item.quantity,
-  }));
+  const items = cart.items.map((item) => {
+    const lineStock = resolveLineStock(item.product, item.color);
+    const imageUrl = item.color?.imageUrl || item.product.imageUrl;
+    return {
+      id: item.id,
+      productId: item.productId,
+      colorId: item.colorId,
+      quantity: item.quantity,
+      color: item.color
+        ? { id: item.color.id, name: item.color.name, hexCode: item.color.hexCode }
+        : null,
+      product: {
+        id: item.product.id,
+        name: item.product.name,
+        price: item.product.price,
+        stock: lineStock,
+        imageUrl,
+      },
+      subtotal: toNumber(item.product.price) * item.quantity,
+    };
+  });
 
   const total = items.reduce((sum, item) => sum + item.subtotal, 0);
 
@@ -50,6 +64,40 @@ function formatCart(cart) {
     itemCount: items.reduce((sum, item) => sum + item.quantity, 0),
     total,
   };
+}
+
+function findCartLine(cart, productId, colorId) {
+  return cart.items.find(
+    (item) =>
+      item.productId === productId &&
+      (item.colorId === colorId || (item.colorId == null && colorId == null))
+  );
+}
+
+async function loadProductWithColors(productId) {
+  return prisma.product.findUnique({
+    where: { id: productId },
+    include: { colors: { orderBy: { sortOrder: "asc" } } },
+  });
+}
+
+async function resolveColorForAdd(product, colorIdRaw) {
+  const hasColors = productUsesColorStock(product);
+  if (!hasColors) {
+    return { color: null };
+  }
+
+  const colorId = parseInt(colorIdRaw, 10);
+  if (isNaN(colorId) || colorId <= 0) {
+    return { error: "Please select a color" };
+  }
+
+  const color = product.colors.find((c) => c.id === colorId);
+  if (!color) {
+    return { error: "Selected color is not available for this product" };
+  }
+
+  return { color };
 }
 
 async function getCart(req, res) {
@@ -66,6 +114,7 @@ async function addToCart(req, res) {
   try {
     const productId = parseInt(req.body.productId, 10);
     const quantity = parseInt(req.body.quantity, 10) || 1;
+    const colorIdRaw = req.body.colorId;
 
     if (isNaN(productId) || productId <= 0) {
       return res.status(400).json({ success: false, message: "Valid product ID is required" });
@@ -75,20 +124,28 @@ async function addToCart(req, res) {
       return res.status(400).json({ success: false, message: "Quantity must be at least 1" });
     }
 
-    const product = await prisma.product.findUnique({ where: { id: productId } });
+    const product = await loadProductWithColors(productId);
     if (!product) {
       return res.status(404).json({ success: false, message: "Product not found" });
     }
 
-    if (product.stock < quantity) {
+    const colorResult = await resolveColorForAdd(product, colorIdRaw);
+    if (colorResult.error) {
+      return res.status(400).json({ success: false, message: colorResult.error });
+    }
+    const color = colorResult.color;
+    const colorId = color?.id ?? null;
+    const availableStock = resolveLineStock(product, color);
+
+    if (availableStock < quantity) {
       return res.status(400).json({ success: false, message: "Insufficient stock" });
     }
 
     const cart = await getOrCreateCart(req.user.id);
-    const existingItem = cart.items.find((item) => item.productId === productId);
+    const existingItem = findCartLine(cart, productId, colorId);
     const newQuantity = (existingItem?.quantity || 0) + quantity;
 
-    if (product.stock < newQuantity) {
+    if (availableStock < newQuantity) {
       return res.status(400).json({ success: false, message: "Insufficient stock" });
     }
 
@@ -99,7 +156,7 @@ async function addToCart(req, res) {
       });
     } else {
       await prisma.cartItem.create({
-        data: { cartId: cart.id, productId, quantity },
+        data: { cartId: cart.id, productId, colorId, quantity },
       });
     }
 
@@ -115,33 +172,30 @@ async function addToCart(req, res) {
   }
 }
 
-async function updateCartItem(req, res) {
+async function updateCartItemById(req, res) {
   try {
-    const productId = parseInt(req.params.productId, 10);
+    const itemId = parseInt(req.params.itemId, 10);
     const quantity = parseInt(req.body.quantity, 10);
 
-    if (isNaN(productId) || productId <= 0) {
-      return res.status(400).json({ success: false, message: "Invalid product ID" });
+    if (isNaN(itemId) || itemId <= 0) {
+      return res.status(400).json({ success: false, message: "Invalid cart item ID" });
     }
 
     if (isNaN(quantity) || quantity <= 0) {
       return res.status(400).json({ success: false, message: "Quantity must be at least 1" });
     }
 
-    const product = await prisma.product.findUnique({ where: { id: productId } });
-    if (!product) {
-      return res.status(404).json({ success: false, message: "Product not found" });
-    }
-
-    if (product.stock < quantity) {
-      return res.status(400).json({ success: false, message: "Insufficient stock" });
-    }
-
     const cart = await getOrCreateCart(req.user.id);
-    const cartItem = cart.items.find((item) => item.productId === productId);
-
+    const cartItem = cart.items.find((item) => item.id === itemId);
     if (!cartItem) {
-      return res.status(404).json({ success: false, message: "Product not in cart" });
+      return res.status(404).json({ success: false, message: "Item not in cart" });
+    }
+
+    const product = await loadProductWithColors(cartItem.productId);
+    const availableStock = resolveLineStock(product, cartItem.color);
+
+    if (availableStock < quantity) {
+      return res.status(400).json({ success: false, message: "Insufficient stock" });
     }
 
     await prisma.cartItem.update({
@@ -161,18 +215,17 @@ async function updateCartItem(req, res) {
   }
 }
 
-async function removeFromCart(req, res) {
+async function removeCartItemById(req, res) {
   try {
-    const productId = parseInt(req.params.productId, 10);
-    if (isNaN(productId) || productId <= 0) {
-      return res.status(400).json({ success: false, message: "Invalid product ID" });
+    const itemId = parseInt(req.params.itemId, 10);
+    if (isNaN(itemId) || itemId <= 0) {
+      return res.status(400).json({ success: false, message: "Invalid cart item ID" });
     }
 
     const cart = await getOrCreateCart(req.user.id);
-    const cartItem = cart.items.find((item) => item.productId === productId);
-
+    const cartItem = cart.items.find((item) => item.id === itemId);
     if (!cartItem) {
-      return res.status(404).json({ success: false, message: "Product not in cart" });
+      return res.status(404).json({ success: false, message: "Item not in cart" });
     }
 
     await prisma.cartItem.delete({ where: { id: cartItem.id } });
@@ -183,6 +236,41 @@ async function removeFromCart(req, res) {
       message: "Product removed from cart",
       data: formatCart(updatedCart),
     });
+  } catch (error) {
+    console.error("Remove from cart error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error" });
+  }
+}
+
+/** @deprecated use updateCartItemById */
+async function updateCartItem(req, res) {
+  try {
+    const productId = parseInt(req.params.productId, 10);
+    const quantity = parseInt(req.body.quantity, 10);
+    const cart = await getOrCreateCart(req.user.id);
+    const cartItem = cart.items.find((item) => item.productId === productId && item.colorId == null);
+    if (!cartItem) {
+      return res.status(404).json({ success: false, message: "Product not in cart" });
+    }
+    req.params.itemId = String(cartItem.id);
+    return updateCartItemById(req, res);
+  } catch (error) {
+    console.error("Update cart error:", error);
+    return res.status(500).json({ success: false, message: "Internal server error" });
+  }
+}
+
+/** @deprecated use removeCartItemById */
+async function removeFromCart(req, res) {
+  try {
+    const productId = parseInt(req.params.productId, 10);
+    const cart = await getOrCreateCart(req.user.id);
+    const cartItem = cart.items.find((item) => item.productId === productId && item.colorId == null);
+    if (!cartItem) {
+      return res.status(404).json({ success: false, message: "Product not in cart" });
+    }
+    req.params.itemId = String(cartItem.id);
+    return removeCartItemById(req, res);
   } catch (error) {
     console.error("Remove from cart error:", error);
     return res.status(500).json({ success: false, message: "Internal server error" });
@@ -211,5 +299,7 @@ module.exports = {
   addToCart,
   updateCartItem,
   removeFromCart,
+  updateCartItemById,
+  removeCartItemById,
   clearCart,
 };

@@ -1,4 +1,5 @@
 const { getRedisClient, isRedisReady } = require("./redis");
+const logger = require("./logger");
 const { cacheKeys } = require("./cacheKeys");
 
 const DEFAULT_TTL = parseInt(process.env.REDIS_DEFAULT_TTL, 10) || 300;
@@ -9,7 +10,11 @@ function getTtl(override) {
 
 function logCache(type, key) {
   if (process.env.CACHE_DEBUG === "false") return;
-  console.log(type === "HIT" ? `[CACHE HIT] ${key}` : `[CACHE MISS → DB] ${key}`);
+  if (type === "HIT") {
+    logger.debug("cache_hit", { key });
+  } else {
+    logger.debug("cache_miss", { key });
+  }
 }
 
 async function cacheGet(key) {
@@ -20,7 +25,7 @@ async function cacheGet(key) {
     logCache("HIT", key);
     return JSON.parse(raw);
   } catch (err) {
-    console.error("cacheGet error:", err.message);
+    logger.error("cache_get_error", { message: err.message });
     return null;
   }
 }
@@ -32,11 +37,11 @@ async function cacheSet(key, value, ttlSeconds) {
     const ttl = getTtl(ttlSeconds);
     await getRedisClient().set(key, payload, { EX: ttl });
     if (process.env.CACHE_DEBUG !== "false") {
-      console.log(`[CACHE SET] ${key} (expires in ${ttl}s)`);
+      logger.debug("cache_set", { key, ttlSeconds: ttl });
     }
     return true;
   } catch (err) {
-    console.error("cacheSet error:", err.message);
+    logger.error("cache_set_error", { message: err.message });
     return false;
   }
 }
@@ -47,7 +52,7 @@ async function cacheDel(key) {
     await getRedisClient().del(key);
     return true;
   } catch (err) {
-    console.error("cacheDel error:", err.message);
+    logger.error("cache_del_error", { message: err.message });
     return false;
   }
 }
@@ -64,7 +69,7 @@ async function cacheDelByPattern(pattern) {
     await redis.del(...keys);
     return keys.length;
   } catch (err) {
-    console.error("cacheDelByPattern error:", err.message);
+    logger.error("cache_del_pattern_error", { message: err.message });
     return 0;
   }
 }
@@ -81,7 +86,7 @@ async function getProductCacheVersion() {
     await redis.set(cacheKeys.productsVersion(), "1", { NX: true });
     return 1;
   } catch (err) {
-    console.error("getProductCacheVersion error:", err.message);
+    logger.error("cache_version_read_error", { message: err.message });
     return 1;
   }
 }
@@ -91,7 +96,7 @@ async function bumpProductCacheVersion() {
   try {
     return await getRedisClient().incr(cacheKeys.productsVersion());
   } catch (err) {
-    console.error("bumpProductCacheVersion error:", err.message);
+    logger.error("cache_version_bump_error", { message: err.message });
     return 1;
   }
 }
@@ -110,10 +115,7 @@ async function invalidateProductCache(productId) {
   const version = await bumpProductCacheVersion();
   const deleted = await cacheDelByPattern(cacheKeys.productsPattern());
   if (process.env.CACHE_DEBUG !== "false") {
-    console.log(
-      `[CACHE INVALIDATE] products version=${version} deleted=${deleted}` +
-        (productId ? ` productId=${productId}` : "")
-    );
+    logger.info("cache_invalidate_products", { version, deleted, productId: productId || null });
   }
   await invalidateAdminDashboardCache();
 }

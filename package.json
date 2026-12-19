@@ -11,6 +11,7 @@
     "db:migrate:deploy": "prisma migrate deploy",
     "db:generate": "prisma generate",
     "db:studio": "prisma studio",
+    "db:seed": "node scripts/seed-local.js",
     "import:csv": "node scripts/import-csv-local.js"
   },
   "keywords": [],
